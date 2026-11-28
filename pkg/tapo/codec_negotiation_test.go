@@ -112,6 +112,44 @@ func TestProbeWithoutVideoKeepsBothCodecs(t *testing.T) {
 	require.Equal(t, []string{core.CodecH264, core.CodecH265}, names)
 }
 
+// The source params (#media=, #backchannel=0) are set on the client after
+// Dial, the probe has run by then: the medias honor them all the same and
+// keep the probed codec (#2533).
+func TestGetMediasSourceParams(t *testing.T) {
+	type media struct{ kind, direction string }
+	video := media{core.KindVideo, core.DirectionRecvonly}
+	audio := media{core.KindAudio, core.DirectionRecvonly}
+	talk := media{core.KindAudio, core.DirectionSendonly}
+
+	for _, tc := range []struct {
+		name        string
+		media       string
+		backchannel bool
+		medias      []media
+	}{
+		{name: "default", backchannel: true, medias: []media{video, audio, talk}},
+		{name: "media=video", media: "video", backchannel: true, medias: []media{video}},
+		{name: "media=audio", media: "audio", backchannel: true, medias: []media{audio, talk}},
+		{name: "backchannel=0", medias: []media{video, audio}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := probedClient(t, cameraStream(mpegts.StreamTypeH265, 5))
+			require.NoError(t, err)
+			c.Media, c.Backchannel = tc.media, tc.backchannel
+
+			var medias []media
+			for _, m := range c.GetMedias() {
+				medias = append(medias, media{m.Kind, m.Direction})
+				if m.Kind == core.KindVideo {
+					require.Len(t, m.Codecs, 1)
+					require.Equal(t, core.CodecH265, m.Codecs[0].Name)
+				}
+			}
+			require.Equal(t, tc.medias, medias)
+		})
+	}
+}
+
 func TestProbeFailsWhenTheCameraClosesTheStream(t *testing.T) {
 	clientSide, camSide := net.Pipe()
 	c := &Client{conn1: clientSide, decrypt: func(b []byte) ([]byte, error) { return b, nil }, session1: "test"}

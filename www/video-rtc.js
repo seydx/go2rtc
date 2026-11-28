@@ -359,7 +359,7 @@ export class VideoRTC extends HTMLElement {
         }
         this.video.style.display = 'block';
 
-        this.video.src = '';
+        this.video.removeAttribute('src');
         this.video.srcObject = null;
     }
 

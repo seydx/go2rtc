@@ -30,8 +30,13 @@ import (
 type Client struct {
 	core.Listener
 
+	Backchannel bool
+	Media       string
+
 	url *url.URL
 
+	// video is the codec the probe found, nil for both
+	video     []*core.Codec
 	medias    []*core.Media
 	receivers []*core.Receiver
 	sender    *core.Sender
@@ -78,7 +83,7 @@ func Dial(rawURL string) (*Client, error) {
 		u.Host += ":8800"
 	}
 
-	c := &Client{url: u}
+	c := &Client{url: u, Backchannel: true}
 	if c.conn1, err = c.newConn(); err != nil {
 		return nil, err
 	}
@@ -229,11 +234,9 @@ func (c *Client) probe() error {
 	video, err := c.probeVideo()
 	switch {
 	case video != nil:
-		c.medias = newMedias(video)
+		c.video = []*core.Codec{video}
 	case errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed):
 		return err
-	default:
-		c.medias = newMedias(videoCodecs()...)
 	}
 	return nil
 }

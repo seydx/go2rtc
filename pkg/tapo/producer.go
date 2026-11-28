@@ -2,6 +2,7 @@ package tapo
 
 import (
 	"encoding/json"
+	"strings"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/mpegts"
@@ -12,8 +13,22 @@ var probeTimeout = core.ProbeTimeout
 
 func (c *Client) GetMedias() []*core.Media {
 	if c.medias == nil {
-		c.medias = newMedias(videoCodecs()...)
+		video := c.video
+		if video == nil {
+			video = videoCodecs()
+		}
+		// built here and not in Dial: the source params come after it
+		for _, media := range newMedias(video...) {
+			if c.Media != "" && !strings.Contains(c.Media, media.Kind) {
+				continue
+			}
+			if !c.Backchannel && media.Direction == core.DirectionSendonly {
+				continue
+			}
+			c.medias = append(c.medias, media)
+		}
 	}
+
 	return c.medias
 }
 

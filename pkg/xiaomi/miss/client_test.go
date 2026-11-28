@@ -48,3 +48,26 @@ func TestClientSkipsPacketWithoutNonce(t *testing.T) {
 	_, err = c.ReadPacket()
 	require.ErrorIs(t, err, io.EOF)
 }
+
+// The Yunlu door (yunlu.door.sd2106) counts the media timestamps in
+// microseconds, the other models in milliseconds (#2477).
+func TestClientTimestampUnit(t *testing.T) {
+	key := make([]byte, 32)
+	payload, err := crypto.Encode([]byte("frame"), key)
+	require.NoError(t, err)
+
+	hdr := make([]byte, hdrSize)
+	binary.LittleEndian.PutUint32(hdr[4:], codecH264)
+
+	for model, ts := range map[string]uint64{
+		ModelYunluP50: 1_500_000 / 1000,
+		ModelC300v2:   1_500_000,
+	} {
+		binary.LittleEndian.PutUint64(hdr[16:], 1_500_000)
+		c := &Client{Conn: &camera{packets: [][2][]byte{{hdr, payload}}}, key: key, model: model}
+
+		pkt, err := c.ReadPacket()
+		require.NoError(t, err)
+		require.Equal(t, ts, pkt.Timestamp, model)
+	}
+}

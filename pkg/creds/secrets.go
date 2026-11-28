@@ -69,9 +69,9 @@ func SecretString(s string) string {
 }
 
 func SecretWrite(w io.Writer, s string) (n int, err error) {
-	re := getReplacer()
-	s = userinfoRegexp.ReplaceAllString(s, `://***@`)
-	return re.WriteString(w, s)
+	// Replacer.WriteString issues several partial writes on each replacement,
+	// but consumers (zerolog, HTTP) expect the whole masked output at once.
+	return io.WriteString(w, SecretString(s))
 }
 
 func SecretWriter(w io.Writer) io.Writer {
@@ -85,7 +85,7 @@ type secretWriter struct {
 // the console log writer decodes one json event per write, so the masked
 // event has to go out in one piece and not split at every secret
 func (s *secretWriter) Write(b []byte) (int, error) {
-	if _, err := s.w.Write([]byte(SecretString(string(b)))); err != nil {
+	if _, err := SecretWrite(s.w, string(b)); err != nil {
 		return 0, err
 	}
 	return len(b), nil
@@ -100,5 +100,8 @@ type secretResponse struct {
 }
 
 func (s *secretResponse) Write(b []byte) (int, error) {
-	return SecretWrite(s.ResponseWriter, string(b))
+	if _, err := SecretWrite(s.ResponseWriter, string(b)); err != nil {
+		return 0, err
+	}
+	return len(b), nil
 }
