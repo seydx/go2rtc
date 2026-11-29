@@ -36,6 +36,8 @@ type fakeCloud struct {
 	status   int // the API answers every request with it, if set
 
 	held chan chan struct{} // the API holds requests with an expired token here, if set
+
+	noPassToken bool // the login answers without a new passToken, if set
 }
 
 func useFakeCloud(t *testing.T) *fakeCloud {
@@ -76,11 +78,16 @@ func (f *fakeCloud) RoundTrip(req *http.Request) (*http.Response, error) {
 			body = `&&&START&&&{"code":70016}`
 			break
 		}
-		b, _ := json.Marshal(map[string]any{
+		login := map[string]any{
 			"ssecurity": f.ssecurity,
-			"passToken": testPassToken,
 			"location":  "https://sts.api.io.mi.com/sts?d=1",
-		})
+		}
+		f.mu.Lock()
+		if !f.noPassToken {
+			login["passToken"] = testPassToken
+		}
+		f.mu.Unlock()
+		b, _ := json.Marshal(login)
 		body = "&&&START&&&" + string(b)
 
 	case req.URL.Host == "sts.api.io.mi.com":
@@ -171,6 +178,20 @@ func TestCloudRequestLogsInAgainWhenTheSessionExpired(t *testing.T) {
 	logins, requests := f.count()
 	require.Equal(t, 2, logins)
 	require.Equal(t, 5, requests, "the request is sent once more")
+}
+
+// The login with the passToken may answer without a new one (#2450). The
+// session keeps the passToken it logged in with, so it is not taken for a
+// failed login, neither the first one nor the one after the session expired.
+func TestCloudRequestLogsInWithoutANewPassToken(t *testing.T) {
+	f := useFakeCloud(t)
+	f.noPassToken = true
+
+	require.NoError(t, request(t))
+	f.expire()
+	require.NoError(t, request(t))
+	logins, _ := f.count()
+	require.Equal(t, 2, logins)
 }
 
 // Several cameras run into the expired session at once. The first one logs in
