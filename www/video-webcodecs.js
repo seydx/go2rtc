@@ -39,6 +39,7 @@ export class WebCodecsPlayer {
         this._media = options.media || 'video,audio';
         this._paused = false;
         this._muted = true;
+        this._destroyed = false;
 
         // Decoders
         this._videoDecoder = null;
@@ -69,6 +70,8 @@ export class WebCodecsPlayer {
             const config = {codec: info.video.codec, optimizeForLatency: true};
             try {
                 const support = await VideoDecoder.isConfigSupported(config);
+                // destroyed while checking: no decoder and no container
+                if (this._destroyed) return {error: 'player destroyed'};
                 if (!support.supported) {
                     VideoRenderer.log('VideoDecoder: codec not supported:', info.video.codec);
                     return {error: 'video codec not supported: ' + info.video.codec};
@@ -151,6 +154,7 @@ export class WebCodecsPlayer {
     get container() { return this._container; }
 
     destroy() {
+        this._destroyed = true;
         if (this._videoDecoder) {
             try { this._videoDecoder.close(); } catch {}
             this._videoDecoder = null;

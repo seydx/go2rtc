@@ -356,12 +356,7 @@ export class VideoRTC extends HTMLElement {
             this.pc = null;
         }
 
-        // cleanup WebCodecs resources
-        if (this._wc) {
-            this._wc.destroy();
-            this._wc = null;
-        }
-        this.video.style.display = 'block';
+        this.destroyWebCodecs();
 
         this.video.removeAttribute('src');
         this.video.srcObject = null;
@@ -494,15 +489,28 @@ export class VideoRTC extends HTMLElement {
 
     onwebcodecserror(error) {}
 
+    destroyWebCodecs() {
+        if (this._wc) {
+            this._wc.destroy();
+            this._wc = null;
+        }
+        this.video.style.display = 'block';
+    }
+
     onwebcodecs() {
-        this._wc = new WebCodecsPlayer(this, {
+        // a reconnect starts a new player, the one of the closed connection goes
+        this.destroyWebCodecs();
+
+        const wc = this._wc = new WebCodecsPlayer(this, {
             cascade: this.renderer,
             media: this.media,
         });
 
         this.onmessage['webcodecs'] = msg => {
             if (msg.type !== 'webcodecs') return;
-            this._wc.init(msg.value).then(result => {
+            wc.init(msg.value).then(result => {
+                // the player was replaced or destroyed meanwhile
+                if (this._wc !== wc) return;
                 if (result.error) {
                     this.onwebcodecserror(result.error);
                 } else {
@@ -513,7 +521,7 @@ export class VideoRTC extends HTMLElement {
         };
 
         this.ondata = data => {
-            this._wc.feed(data);
+            wc.feed(data);
         };
 
         this.send({type: 'webcodecs', value: ''});
