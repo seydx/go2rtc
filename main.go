@@ -56,7 +56,7 @@ import (
 
 func main() {
 	// version will be set later from -buildvcs info, this used only as fallback
-	app.Version = "1.9.15-cui.25"
+	app.Version = "1.10.0-cui.1"
 
 	type module struct {
 		name string
