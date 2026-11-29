@@ -48,6 +48,9 @@ func (c *Conn) GetTrack(media *core.Media, codec *core.Codec) (*core.Receiver, e
 
 	track := core.NewReceiver(media, codec)
 	track.ID = channel
+	if c.mode == core.ModeActiveProducer && c.isLATM(media) {
+		c.repackLATM(channel, track)
+	}
 	if c.Keyframe != "" && media.Kind == core.KindVideo {
 		c.keyframeChan.Store(uint32(channel))
 		track.OnKeyframe(c.RequestKeyframe)

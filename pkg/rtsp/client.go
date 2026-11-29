@@ -248,6 +248,7 @@ func (c *Conn) Describe() error {
 	c.infoMu.Lock()
 	if c.Medias == nil {
 		c.Medias = medias
+		c.latm = unpackLATM(medias)
 	} else if len(c.Medias) > len(medias) {
 		c.Medias = c.Medias[:len(medias)]
 	}

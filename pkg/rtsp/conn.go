@@ -79,6 +79,11 @@ type Conn struct {
 	seqOffset       map[byte]uint16
 	trackMu         sync.Mutex
 
+	// latm are the medias whose MP4A-LATM codec is offered as AAC, guarded
+	// by infoMu; latmPay repacks the packets of their channels, by trackMu
+	latm    map[*core.Media]bool
+	latmPay map[byte]core.HandlerFunc
+
 	keyframeNext atomic.Int64 // earliest time of the next RequestKeyframe
 	keyframeChan atomic.Uint32
 	keyframeSSRC atomic.Uint32
@@ -393,7 +398,14 @@ func (c *Conn) handleRawPacket(channel byte, buf []byte) error {
 		c.lastTimestamp[channel] = packet.Timestamp
 		c.lastSeq[channel] = packet.SequenceNumber
 
+		latm := c.latmPay[channel]
+
 		c.trackMu.Unlock()
+
+		if latm != nil {
+			latm(packet)
+			return nil
+		}
 
 		for _, receiver := range receivers {
 			if receiver.ID == channel {

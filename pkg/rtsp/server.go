@@ -95,13 +95,22 @@ func (c *Conn) Accept() error {
 			c.infoMu.Lock()
 			c.SDP = string(req.Body) // for info
 			c.Medias = medias
+			c.latm = unpackLATM(medias)
 			// TODO: fix someday...
 			for i, media := range c.Medias {
 				track := core.NewReceiver(media, media.Codecs[0])
 				track.ID = byte(i * 2)
 				c.Receivers = append(c.Receivers, track)
 			}
+			latm := c.latm
+			receivers := c.Receivers
 			c.infoMu.Unlock()
+
+			for _, track := range receivers {
+				if latm[track.Media] {
+					c.repackLATM(track.ID, track)
+				}
+			}
 
 			c.mode = core.ModePassiveProducer
 			c.streamURL(req)
