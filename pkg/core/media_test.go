@@ -44,6 +44,42 @@ func TestParseQuery(t *testing.T) {
 	}
 }
 
+// A consumer asking for audio=aac got no audio of an AAC camera at 48 kHz:
+// the codec had the rate and channels go2rtc offers for a backchannel.
+// A consumer takes any rate and channels it doesn't name.
+func TestParseQueryCodecs(t *testing.T) {
+	for query, codecs := range map[string][]*Codec{
+		"audio=aac":          {{Name: CodecAAC}},
+		"audio=pcma,opus":    {{Name: CodecPCMA}, {Name: CodecOpus}},
+		"audio=mp3":          {{Name: CodecMP3}},
+		"audio=aac/16000":    {{Name: CodecAAC, ClockRate: 16000}},
+		"audio=opus/48000/2": {{Name: CodecOpus, ClockRate: 48000, Channels: 2}},
+		"video=mjpeg":        {{Name: CodecJPEG}},
+	} {
+		t.Run(query, func(t *testing.T) {
+			medias := ParseQuery(url.Values{query[:5]: {query[6:]}})
+			require.Len(t, medias, 1)
+			require.Equal(t, codecs, medias[0].Codecs)
+		})
+	}
+
+	camera := &Media{Kind: KindAudio, Direction: DirectionRecvonly, Codecs: []*Codec{{Name: CodecAAC, ClockRate: 48000, Channels: 1}}}
+	match := func(query string) bool {
+		codec, _ := camera.MatchMedia(ParseQuery(url.Values{"audio": {query}})[0])
+		return codec != nil
+	}
+	require.True(t, match("aac"))
+	require.True(t, match("aac/48000"))
+	require.False(t, match("aac/16000"))
+}
+
+// A codec go2rtc offers (backchannel, microphone) needs a rate and payload type
+func TestParseQueryCodec(t *testing.T) {
+	require.Equal(t, &Codec{Name: CodecPCMA, ClockRate: 8000, PayloadType: 8}, ParseQueryCodec("pcma"))
+	require.Equal(t, &Codec{Name: CodecOpus, ClockRate: 48000, Channels: 2, PayloadType: 111}, ParseQueryCodec("opus"))
+	require.Equal(t, &Codec{Name: CodecPCMU, ClockRate: 16000}, ParseQueryCodec("pcmu/16000"))
+}
+
 func TestClone(t *testing.T) {
 	media1 := &Media{
 		Kind:      KindVideo,

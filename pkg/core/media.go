@@ -197,7 +197,8 @@ func ParseQuery(query map[string][]string) (medias []*Media) {
 				media := &Media{Kind: key, Direction: DirectionSendonly}
 
 				for _, name := range strings.Split(value, ",") {
-					media.Codecs = append(media.Codecs, ParseQueryCodec(name))
+					// a consumer takes any rate and channels it doesn't name
+					media.Codecs = append(media.Codecs, parseQueryCodec(name, false))
 				}
 
 				medias = append(medias, media)
@@ -211,7 +212,13 @@ func ParseQuery(query map[string][]string) (medias []*Media) {
 // ParseQueryCodec parses a codec string from query parameters like "PCMU" or "PCMU/8000" or "OPUS/48000/2"
 // and returns a Codec with Name, ClockRate, and optionally Channels set.
 // Unlike ParseCodecString, this handles aliases and unknown codecs (for ANY matching).
+// It is for a codec go2rtc offers (backchannel, microphone): one without a rate
+// gets the usual rate and payload type.
 func ParseQueryCodec(s string) *Codec {
+	return parseQueryCodec(s, true)
+}
+
+func parseQueryCodec(s string, defaults bool) *Codec {
 	s = strings.ToUpper(s)
 
 	// Split first to check aliases on the base name
@@ -233,7 +240,7 @@ func ParseQueryCodec(s string) *Codec {
 	codec := &Codec{Name: baseName}
 
 	// Set defaults for known codecs if not specified in query
-	if len(parts) < 2 {
+	if defaults && len(parts) < 2 {
 		switch baseName {
 		// Audio codecs with static payload types
 		case CodecPCMU:
