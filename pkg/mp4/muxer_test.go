@@ -10,6 +10,7 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/iso"
 	"github.com/AlexxIT/go2rtc/pkg/mjpeg"
+	"github.com/AlexxIT/go2rtc/pkg/pcm"
 	"github.com/pion/rtp"
 	"github.com/stretchr/testify/require"
 )
@@ -83,8 +84,10 @@ func TestMuxerGetSample(t *testing.T) {
 	m := &Muxer{}
 	m.AddVideoTrack(&core.Codec{Name: core.CodecJPEG, ClockRate: 90000}, 640, 480)
 	m.AddTrack(&core.Codec{Name: core.CodecH264, ClockRate: 90000})
+	// the duration given wins over the samples a FLAC frame names
+	m.AddTrack(&core.Codec{Name: core.CodecFLAC, ClockRate: 8000, Channels: 1})
 
-	var dts [2]uint64
+	var dts [3]uint64
 	for _, s := range []struct {
 		track    byte
 		payload  []byte
@@ -95,6 +98,7 @@ func TestMuxerGetSample(t *testing.T) {
 		{1, []byte{0, 0, 0, 1, 0x65}, 3000, iso.SampleVideoIFrame},
 		{0, []byte{0xFF, 0xD8, 0xFF, 0xD9}, 3_600_000, iso.SampleVideoIFrame},
 		{1, []byte{0, 0, 0, 1, 0x41}, 1, iso.SampleVideoNonIFrame},
+		{2, []byte{0}, 1600, iso.SampleAudio},
 	} {
 		b := m.GetSample(s.track, &rtp.Packet{Payload: s.payload}, s.duration)
 		i, j := bytes.Index(b, []byte("tfhd")), bytes.Index(b, []byte("tfdt"))
@@ -214,4 +218,36 @@ func TestKeyframeRefusesJPEG(t *testing.T) {
 		FmtpLine:  "sprop-sps=QgEGIWAAAAMAAAMAAAMAAAMAewAAoAPAgBEHy7ve96clEVcqn1KS5uAgICAQ",
 	}))
 	require.Len(t, cons.Senders, 1)
+}
+
+func TestMuxerFLACDuration(t *testing.T) {
+	const rate = 8000
+	var m Muxer
+	m.AddTrack(&core.Codec{Name: core.CodecFLAC, ClockRate: rate, Channels: 1})
+
+	var want uint64
+	h := pcm.FLACEncoder(core.CodecPCMA, rate, func(p *rtp.Packet) {
+		m.GetPayload(0, p)
+		if got := m.dts[0]; got != want {
+			t.Fatalf("DTS: got %d, want %d", got, want)
+		}
+		if got := m.pts[0]; got != p.Timestamp {
+			t.Fatalf("PTS: got %d, want %d", got, p.Timestamp)
+		}
+	})
+	for _, n := range []int{160, 32768, 8001, 8000, 1} {
+		p := &rtp.Packet{Payload: make([]byte, n)}
+		p.Timestamp = uint32(want)
+		want += uint64(n)
+		h(p)
+	}
+
+	// An unrecognized frame still uses the original timestamp fallback.
+	p := &rtp.Packet{Payload: []byte{0}}
+	p.Timestamp = m.pts[0] + rate + 1
+	m.GetPayload(0, p)
+	want += rate/1000 + 1
+	if got := m.dts[0]; got != want {
+		t.Fatalf("fallback DTS: got %d, want %d", got, want)
+	}
 }

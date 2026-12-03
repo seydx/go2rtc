@@ -2,6 +2,7 @@ package rtmp
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -20,6 +21,8 @@ const (
 	TypeData            = 18
 	TypeCommand         = 20
 )
+
+var errInvalidChunkSize = errors.New("rtmp: invalid Set Chunk Size message")
 
 type Conn struct {
 	App    string
@@ -149,12 +152,20 @@ func (c *Conn) readMessage() (byte, uint32, []byte, error) {
 		return 0, 0, nil, err
 	}
 
-	// the peer can change the size of its chunks at any time, also while streaming
-	if ch.tagType == TypeSetPacketSize {
-		if len(data) < 4 || binary.BigEndian.Uint32(data) == 0 {
-			return 0, 0, nil, fmt.Errorf("rtmp: wrong chunk size %x", data)
+	// the peer can change the size of its chunks at any time, also while
+	// streaming, an empty message changes nothing
+	if ch.tagType == TypeSetPacketSize && ch.dataSize != 0 {
+		if ch.dataSize != 4 {
+			return 0, 0, nil, errInvalidChunkSize
 		}
-		c.rdPacketSize = binary.BigEndian.Uint32(data)
+
+		// RTMP defines a positive 31-bit chunk size.
+		size := binary.BigEndian.Uint32(data)
+		if size == 0 || size > 0x7FFFFFFF {
+			return 0, 0, nil, errInvalidChunkSize
+		}
+
+		c.rdPacketSize = size
 	}
 
 	return ch.tagType, ch.timeMS, data, nil
@@ -330,7 +341,7 @@ func (c *Conn) writePublish() error {
 		return len(items) >= 3 && items[0] == "onStatus"
 	})
 	if err != nil {
-		return nil
+		return err
 	}
 
 	code := getString(v, 3, "code")
@@ -352,7 +363,7 @@ func (c *Conn) writePlay() error {
 		return len(items) >= 3 && items[0] == "onStatus"
 	})
 	if err != nil {
-		return nil
+		return err
 	}
 
 	code := getString(v, 3, "code")

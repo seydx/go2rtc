@@ -8,6 +8,7 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/h264"
 	"github.com/AlexxIT/go2rtc/pkg/h265"
 	"github.com/AlexxIT/go2rtc/pkg/iso"
+	"github.com/AlexxIT/go2rtc/pkg/pcm"
 	"github.com/pion/rtp"
 )
 
@@ -155,6 +156,12 @@ func (m *Muxer) GetPayload(trackID byte, packet *rtp.Packet) []byte {
 		}
 	case core.CodecAAC:
 		duration = 1024 // important for Apple Finder and QuickTime
+	case core.CodecFLAC:
+		// the frame header names its samples, they may last longer than the
+		// limit for an interval
+		if n := pcm.FLACFrameSamples(packet.Payload); n != 0 {
+			return m.GetSample(trackID, packet, n)
+		}
 	}
 
 	// minumum duration important for MSE in Apple Safari

@@ -391,17 +391,8 @@ func (c *Conn) getMediaCodec(remote *webrtc.TrackRemote) (*core.Media, *core.Cod
 		}
 	}
 
-	// consumer can get unknown track after renegotiation, skip it instead of crashing
-	if c.Mode == core.ModePassiveConsumer {
-		return nil, nil
-	}
-
-	// fix moment when core.ModePassiveProducer or core.ModeActiveProducer
-	// sends new codec with new payload type to same media
-	// check GetTrack
-	panic(core.Caller())
-
-	// return nil, nil
+	// Ignore tracks that have no matching negotiated media or codec.
+	return nil, nil
 }
 
 // Tracks returns Receivers and Senders: a renegotiation adds to them while

@@ -92,6 +92,12 @@ func (c *Conn) Accept() error {
 				return err
 			}
 
+			for _, media := range medias {
+				if len(media.Codecs) == 0 {
+					return errors.New("SDP media has no codecs")
+				}
+			}
+
 			c.infoMu.Lock()
 			c.SDP = string(req.Body) // for info
 			c.Medias = medias

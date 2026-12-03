@@ -10,34 +10,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/AlexxIT/go2rtc/pkg/xnet"
 )
 
 const EndLine = "\r\n"
 
-// bodies are SDP or parameter lists, the limit only stops a peer from
-// making us allocate what it names in Content-Length
-const maxBodySize = 1 << 20
-
-func readBody(r *bufio.Reader, header textproto.MIMEHeader) ([]byte, error) {
-	val := header.Get("Content-Length")
-	if val == "" {
-		return nil, nil
-	}
-
-	size, err := strconv.Atoi(val)
-	if err != nil {
-		return nil, err
-	}
-	if size < 0 || size > maxBodySize {
-		return nil, fmt.Errorf("wrong content length: %s", val)
-	}
-
-	body := make([]byte, size)
-	if _, err = io.ReadFull(r, body); err != nil {
-		return nil, err
-	}
-	return body, nil
-}
+// Bodies on this path carry control data such as SDP. Interleaved media is read separately.
+const maxBodySize = 1 << 20 // 1 MiB
 
 // Response like http.Response, but with any proto
 type Response struct {
@@ -64,12 +44,11 @@ func (r *Response) Write(w io.Writer) (err error) {
 }
 
 func ReadResponse(r *bufio.Reader) (*Response, error) {
-	tp := textproto.NewReader(r)
-
-	line, err := tp.ReadLine()
+	line, header, err := readHeader(r)
 	if err != nil {
 		return nil, err
 	}
+
 	if line == "" {
 		return nil, errors.New("empty response on RTSP request")
 	}
@@ -89,12 +68,10 @@ func ReadResponse(r *bufio.Reader) (*Response, error) {
 		return nil, err
 	}
 
-	res.Header, err = tp.ReadMIMEHeader()
-	if err != nil {
-		return nil, err
-	}
+	res.Header = header
 
-	if res.Body, err = readBody(r, res.Header); err != nil {
+	res.Body, err = readBody(r, res.Header)
+	if err != nil {
 		return nil, err
 	}
 
@@ -175,9 +152,7 @@ func (r *Request) Write(w io.Writer) (err error) {
 }
 
 func ReadRequest(r *bufio.Reader) (*Request, error) {
-	tp := textproto.NewReader(r)
-
-	line, err := tp.ReadLine()
+	line, header, err := readHeader(r)
 	if err != nil {
 		return nil, err
 	}
@@ -197,14 +172,44 @@ func ReadRequest(r *bufio.Reader) (*Request, error) {
 		return nil, err
 	}
 
-	req.Header, err = tp.ReadMIMEHeader()
+	req.Header = header
+
+	req.Body, err = readBody(r, req.Header)
 	if err != nil {
 		return nil, err
 	}
 
-	if req.Body, err = readBody(r, req.Header); err != nil {
-		return nil, err
+	return req, nil
+}
+
+func readHeader(r *bufio.Reader) (string, textproto.MIMEHeader, error) {
+	tp := textproto.NewReader(r)
+
+	line, err := tp.ReadLine()
+	if err != nil {
+		return "", nil, err
 	}
 
-	return req, nil
+	header, err := tp.ReadMIMEHeader()
+	if err != nil {
+		return "", nil, err
+	}
+
+	return line, header, nil
+}
+
+func readBody(r io.Reader, header textproto.MIMEHeader) ([]byte, error) {
+	size, err := xnet.ContentLength(header, maxBodySize)
+	if err != nil {
+		return nil, err
+	}
+	if size <= 0 {
+		return nil, nil
+	}
+
+	body := make([]byte, int(size))
+	if _, err = io.ReadFull(r, body); err != nil {
+		return nil, err
+	}
+	return body, nil
 }

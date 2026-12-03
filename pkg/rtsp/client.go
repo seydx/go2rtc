@@ -129,9 +129,15 @@ func (c *Conn) do(req *tcp.Request, redirects int) (*tcp.Response, error) {
 		u = req.URL.ResolveReference(u)
 
 		// restore auth if we don't have it in the new URL, but only for the
-		// same host, like net/http does with the Authorization header
-		if u.User == nil && sameHost(u, req.URL) {
-			u.User = c.auth.UserInfo()
+		// origin the connection was dialed to
+		if u.User == nil {
+			origin, err := url.Parse(c.uri)
+			if err != nil {
+				return nil, err
+			}
+			if sameOrigin(u, origin) {
+				u.User = c.auth.UserInfo()
+			}
 		}
 
 		c.uri = u.String() // so auth will be saved on reconnect
@@ -172,10 +178,12 @@ func (c *Conn) do(req *tcp.Request, redirects int) (*tcp.Response, error) {
 	return res, fmt.Errorf("wrong response on %s", req.Method)
 }
 
-// sameHost compares the host names only: another port of the same camera
-// may serve the stream, another host gets no credentials
-func sameHost(u1, u2 *url.URL) bool {
-	return strings.EqualFold(u1.Hostname(), u2.Hostname())
+// sameOrigin tells if the credentials for origin may go to u: the same host
+// and port, like curl and browsers do on a redirect. The scheme may step up
+// to TLS (rtsp to rtsps or rtspx), never down, and not between the two TLS
+// modes, rtspx doesn't verify the certificate.
+func sameOrigin(u, origin *url.URL) bool {
+	return strings.EqualFold(u.Host, origin.Host) && strings.HasPrefix(u.Scheme, origin.Scheme)
 }
 
 func (c *Conn) Options() error {

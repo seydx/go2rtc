@@ -3,6 +3,7 @@ package rtmp
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"io"
 	"net"
 	"testing"
@@ -114,14 +115,14 @@ func TestReadAppliesTheChunkSize(t *testing.T) {
 	require.Equal(t, frame, b[4+11:])
 }
 
-// A chunk size shorter than its four bytes, or a chunk size of 0, is no size
-// the next chunks can be read with. The short one panicked while the commands
-// were read: a single message of any client took the whole process down. With
-// 0 the next message read the rest of the connection one byte at a time.
+// A chunk size that is not four bytes, or a chunk size of 0, is no size the
+// next chunks can be read with. The short one panicked while the commands were
+// read: a single message of any client took the whole process down. With 0
+// the next message read the rest of the connection one byte at a time.
 func TestWrongChunkSize(t *testing.T) {
 	for name, size := range map[string][]byte{
-		"empty": nil,
 		"short": {0, 0, 16},
+		"long":  {0, 0, 2, 0, 0xFF},
 		"zero":  {0, 0, 0, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -134,46 +135,35 @@ func TestWrongChunkSize(t *testing.T) {
 			// the server, while it reads the commands
 			c := stream()
 			require.NotPanics(t, func() {
-				require.EqualError(t, c.ReadCommands(), "rtmp: wrong chunk size "+hexOf(size))
+				require.Equal(t, errInvalidChunkSize, c.ReadCommands())
 			})
 
 			// the client, while it waits for the response
 			c = stream()
 			require.NotPanics(t, func() {
 				_, err := c.readResponse(func([]any) bool { return true })
-				require.EqualError(t, err, "rtmp: wrong chunk size "+hexOf(size))
+				require.Equal(t, errInvalidChunkSize, err)
 			})
 
 			// both, while streaming
 			c = stream()
 			_, err := c.Read(make([]byte, 64*1024))
-			require.EqualError(t, err, "rtmp: wrong chunk size "+hexOf(size))
+			require.Equal(t, errInvalidChunkSize, err)
 			require.Equal(t, uint32(128), c.rdPacketSize)
 		})
 	}
 }
 
-func hexOf(b []byte) string {
-	const digits = "0123456789abcdef"
-	var s []byte
-	for _, v := range b {
-		s = append(s, digits[v>>4], digits[v&0xF])
-	}
-	return string(s)
-}
-
-// Larger messages of a chunk size are fine, the size is the first four bytes.
-func TestChunkSizeWithMoreBytes(t *testing.T) {
-	frame := payload(500, 7)
+// An empty chunk size changes nothing, the stream goes on.
+func TestEmptyChunkSize(t *testing.T) {
+	frame := payload(1000, 7)
 
 	p := newPeer()
-	p.write(TypeSetPacketSize, []byte{0, 0, 2, 0, 0xFF})
-	p.conn.wrPacketSize = 512
-	p.write(TypeVideo, frame)
+	p.write(TypeSetPacketSize, nil).write(TypeVideo, frame)
 
 	c := p.reader()
 	require.Equal(t, frame, readVideo(t, c))
-	require.Equal(t, uint32(512), c.rdPacketSize)
+	require.Equal(t, uint32(128), c.rdPacketSize)
 }
 
 func FuzzReadMessage(f *testing.F) {
@@ -190,4 +180,137 @@ func FuzzReadMessage(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestSetChunkSizeInvalid(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		payload []byte
+	}{
+		{"short", []byte{0, 0, 1}},
+		{"long", []byte{0, 0, 0, 128, 0}},
+		{"zero", binary.BigEndian.AppendUint32(nil, 0)},
+		{"reserved bit", binary.BigEndian.AppendUint32(nil, 0x80000000)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, reader := range []struct {
+				name string
+				read func(*Conn) error
+			}{
+				{"message", func(c *Conn) error { _, _, _, err := c.readMessage(); return err }},
+				{"commands", (*Conn).ReadCommands},
+				{"response", func(c *Conn) error { _, err := c.readResponse(func([]any) bool { return false }); return err }},
+				{"play", (*Conn).writePlay},
+				{"publish", (*Conn).writePublish},
+			} {
+				t.Run(reader.name, func(t *testing.T) {
+					var buf bytes.Buffer
+					w := &Conn{wr: &buf, wrPacketSize: 128}
+					if err := w.writeMessage(2, TypeSetPacketSize, 0, tt.payload); err != nil {
+						t.Fatal(err)
+					}
+
+					// the server sets a deadline on the connection while it reads the commands
+					conn, _ := net.Pipe()
+					c := &Conn{
+						conn:         conn,
+						rd:           &buf,
+						wr:           io.Discard,
+						rdPacketSize: 128,
+						wrPacketSize: 128,
+						chunks:       make(map[byte]*chunk),
+					}
+
+					if err := reader.read(c); err != errInvalidChunkSize {
+						t.Fatalf("got %v, want %v", err, errInvalidChunkSize)
+					}
+					if c.rdPacketSize != 128 {
+						t.Fatalf("chunk size changed to %d", c.rdPacketSize)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestSetChunkSizeValid(t *testing.T) {
+	for _, oldSize := range []uint32{1, 2, 3, 4, 128} {
+		for _, newSize := range []uint32{1, 2, 3, 4, 128, 4096, 0x7FFFFFFF} {
+			t.Run(fmt.Sprintf("%d_to_%d", oldSize, newSize), func(t *testing.T) {
+				var buf bytes.Buffer
+				w := &Conn{wr: &buf, wrPacketSize: oldSize}
+
+				control := binary.BigEndian.AppendUint32(nil, newSize)
+				if err := w.writeMessage(2, TypeSetPacketSize, 0, control); err != nil {
+					t.Fatal(err)
+				}
+
+				w.wrPacketSize = newSize
+				payload := bytes.Repeat([]byte{1, 2, 3}, 100)
+				if err := w.writeMessage(3, TypeVideo, 42, payload); err != nil {
+					t.Fatal(err)
+				}
+
+				c := &Conn{
+					rd:           &buf,
+					rdPacketSize: oldSize,
+					chunks:       make(map[byte]*chunk),
+				}
+
+				typ, _, data, err := c.readMessage()
+				if err != nil || typ != TypeSetPacketSize || !bytes.Equal(data, control) || c.rdPacketSize != newSize {
+					t.Fatalf("control: type=%d data=%x size=%d err=%v", typ, data, c.rdPacketSize, err)
+				}
+
+				typ, ts, data, err := c.readMessage()
+				if err != nil || typ != TypeVideo || ts != 42 || !bytes.Equal(data, payload) || buf.Len() != 0 {
+					t.Fatalf("video: type=%d timestamp=%d size=%d remaining=%d err=%v", typ, ts, len(data), buf.Len(), err)
+				}
+			})
+		}
+	}
+}
+
+func TestSetChunkSizeEmpty(t *testing.T) {
+	var buf bytes.Buffer
+	w := &Conn{wr: &buf, wrPacketSize: 128}
+	if err := w.writeMessage(2, TypeSetPacketSize, 0, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	c := &Conn{
+		rd:           &buf,
+		rdPacketSize: 128,
+		chunks:       make(map[byte]*chunk),
+	}
+
+	typ, _, data, err := c.readMessage()
+	if err != nil || typ != TypeSetPacketSize || len(data) != 0 {
+		t.Fatalf("type=%d data=%x err=%v", typ, data, err)
+	}
+	if c.rdPacketSize != 128 {
+		t.Fatalf("chunk size changed to %d", c.rdPacketSize)
+	}
+}
+
+func TestSetChunkSizeTruncated(t *testing.T) {
+	var buf bytes.Buffer
+	w := &Conn{wr: &buf, wrPacketSize: 128}
+	if err := w.writeMessage(2, TypeSetPacketSize, 0, binary.BigEndian.AppendUint32(nil, 4096)); err != nil {
+		t.Fatal(err)
+	}
+	buf.Truncate(buf.Len() - 1)
+
+	c := &Conn{
+		rd:           &buf,
+		rdPacketSize: 128,
+		chunks:       make(map[byte]*chunk),
+	}
+
+	if _, _, _, err := c.readMessage(); err != io.ErrUnexpectedEOF {
+		t.Fatalf("got %v, want %v", err, io.ErrUnexpectedEOF)
+	}
+	if c.rdPacketSize != 128 {
+		t.Fatalf("chunk size changed to %d", c.rdPacketSize)
+	}
 }

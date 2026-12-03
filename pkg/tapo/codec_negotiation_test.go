@@ -191,5 +191,22 @@ func TestProbeNegativeContentLength(t *testing.T) {
 	c.rd = core.NewReadBuffer(c.conn1)
 	var err error
 	require.NotPanics(t, func() { _, err = c.probeVideo() })
-	require.EqualError(t, err, "negative Content-Length")
+	require.EqualError(t, err, "invalid Content-Length")
+}
+
+// A part bigger than any frame is neither allocated nor waited for: the probe
+// ends at once, Handle fails on the part.
+func TestProbeOversizedPart(t *testing.T) {
+	timeout := probeTimeout
+	probeTimeout = 5 * time.Second
+	t.Cleanup(func() { probeTimeout = timeout })
+
+	stream := testBoundary + fmt.Sprintf("Content-Type: video/mp2t\r\nContent-Length: %d\r\n\r\n", maxPartSize+1)
+	start := time.Now()
+	c, err := probedClient(t, stream)
+	require.NoError(t, err)
+	require.Less(t, time.Since(start), time.Second)
+	require.Empty(t, c.video)
+
+	require.ErrorContains(t, c.Handle(), "Content-Length exceeds")
 }
