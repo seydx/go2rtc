@@ -1,6 +1,7 @@
 package core
 
 import (
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -97,4 +98,25 @@ func TestSenderQueuesFromLatestKeyframeBeforeStart(t *testing.T) {
 		sender.Close()
 		sender.Wait()
 	})
+}
+
+// a consumer waits for its sender while the sender is being started
+func TestSenderWaitWhileStarting(t *testing.T) {
+	for range 100 {
+		s := NewSender(nil, &Codec{})
+		s.Handler = func(*Packet) {}
+
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			s.Wait()
+		}()
+		close(start)
+		s.Start()
+		s.Close()
+		wg.Wait()
+	}
 }

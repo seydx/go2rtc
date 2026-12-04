@@ -24,7 +24,10 @@ node_modules
 website/.vitepress/cache
 website/.vitepress/dist
 
+*.patch
+
 node_modules
+AGENTS.md
 CLAUDE.md
 /dev-*
 /branch-*

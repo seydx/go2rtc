@@ -299,11 +299,13 @@ func (s *Sender) Start() {
 	}
 	s.done = make(chan struct{})
 	buf := s.buf // pass buf to goroutine so that it's impossible for buf to be nil
+	// a reconnect may move the sender onto the new receiver meanwhile
+	parent := s.parent
 	s.mu.Unlock()
 
 	var frames, pending []*Packet
-	if s.UseGOP && s.parent != nil {
-		if receiver, ok := s.parent.owner.(*Receiver); ok {
+	if s.UseGOP && parent != nil {
+		if receiver, ok := parent.owner.(*Receiver); ok {
 			frames, pending = receiver.attachGOP(s)
 		}
 	}
@@ -393,7 +395,11 @@ func (s *Sender) Stats() (bytes, packets, drops int) {
 }
 
 func (s *Sender) Wait() {
-	if done := s.done; done != nil {
+	s.mu.Lock()
+	done := s.done
+	s.mu.Unlock()
+
+	if done != nil {
 		<-done
 	}
 }

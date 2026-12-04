@@ -1,6 +1,8 @@
 package core
 
 import (
+	"slices"
+	"sync"
 	"testing"
 
 	"github.com/pion/rtp"
@@ -55,5 +57,38 @@ func TestRetireKeepsTheTargetsOwnChildren(t *testing.T) {
 	}
 	if *movedHits == 0 {
 		t.Fatal("the moved child gets nothing")
+	}
+}
+
+// a consumer that starts while a reconnect moves it onto the new receiver
+func TestSenderStartWhileRetired(t *testing.T) {
+	for range 1000 {
+		oldRecv := moveTestReceiver()
+		newRecv := moveTestReceiver()
+		s := NewSender(nil, oldRecv.Codec)
+		s.Handler = func(*Packet) {}
+		s.WithParent(oldRecv)
+
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			oldRecv.Retire(newRecv)
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			s.Start()
+		}()
+		close(start)
+		wg.Wait()
+
+		if !s.Node.Attached() || !slices.Equal(newRecv.children(), []*Node{&s.Node}) {
+			t.Fatal("sender not moved")
+		}
+		s.Close()
+		s.Wait()
 	}
 }

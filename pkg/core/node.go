@@ -1,6 +1,7 @@
 package core
 
 import (
+	"slices"
 	"sync"
 
 	"github.com/pion/rtp"
@@ -122,10 +123,8 @@ func (n *Node) RemoveChild(child *Node) {
 	n.mu.Lock()
 	for i, ch := range n.childs {
 		if ch == child {
-			childs := make([]*Node, 0, len(n.childs)-1)
-			childs = append(childs, n.childs[:i]...)
-			childs = append(childs, n.childs[i+1:]...)
-			n.childs = childs
+			// Preserve the slice used by concurrent readers.
+			n.childs = slices.Delete(slices.Clone(n.childs), i, i+1)
 			break
 		}
 	}
@@ -134,7 +133,7 @@ func (n *Node) RemoveChild(child *Node) {
 
 func (n *Node) Close() {
 	n.mu.Lock()
-	parent := n.parent
+	parent, childs := n.parent, n.childs
 	n.mu.Unlock()
 
 	if parent != nil {
@@ -144,7 +143,7 @@ func (n *Node) Close() {
 			parent.Close()
 		}
 	} else {
-		for _, child := range n.children() {
+		for _, child := range childs {
 			// Skip closing mixers - they manage their own lifecycle
 			// Mixers are closed by RemoveParent when the last parent is removed
 			if _, isMixer := child.owner.(*RTPMixer); isMixer {

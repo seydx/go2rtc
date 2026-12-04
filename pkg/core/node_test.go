@@ -96,3 +96,22 @@ func TestRequestKeyframeConcurrent(t *testing.T) {
 	}
 	require.Empty(t, calls)
 }
+
+// a producer closes while a consumer attaches to it
+func TestNodeCloseWhileAppending(t *testing.T) {
+	for range 100 {
+		var parent, child Node
+
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			parent.AppendChild(&child)
+		}()
+		close(start)
+		parent.Close()
+		wg.Wait()
+	}
+}

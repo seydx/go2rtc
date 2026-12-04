@@ -85,7 +85,7 @@ func (c *Connection) Stop() error {
 
 // Interrupt closes the underlying Transport without tearing down receivers
 // or senders, so the producer's reconnect path can move children to a new
-// connection via Receiver.Replace(). If Transport implements Interrupter,
+// connection via Receiver.Retire(). If Transport implements Interrupter,
 // that takes precedence; otherwise io.Closer.Close is used.
 func (c *Connection) Interrupt() error {
 	if interrupter, ok := c.Transport.(Interrupter); ok {
