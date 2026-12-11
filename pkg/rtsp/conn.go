@@ -42,6 +42,9 @@ type Conn struct {
 
 	URL *url.URL
 
+	// Authorize decides a request whose login is not the one set by Auth
+	Authorize func(req *tcp.Request) bool
+
 	// streamNamed: a DESCRIBE or ANNOUNCE set URL, it names the stream
 	streamNamed bool
 

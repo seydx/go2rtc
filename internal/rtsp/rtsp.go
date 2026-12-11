@@ -67,6 +67,7 @@ func Init() {
 			// skip check auth for localhost
 			if conf.username != "" && !conn.RemoteAddr().(*net.TCPAddr).IP.IsLoopback() {
 				c.Auth(conf.username, conf.password)
+				c.Authorize = authorizeFunc(c)
 			}
 			go tcpHandler(c)
 		}
@@ -283,7 +284,10 @@ func tcpHandler(conn *rtsp.Conn) {
 				conn.UseGOP = true // Default: GOP enabled
 			}
 
-			conn.Tag = query.Get("tag")
+			// a login of the authorizer brought its own tag
+			if conn.Tag == "" {
+				conn.Tag = query.Get("tag")
+			}
 
 			if s := query.Get("pkt_size"); s != "" {
 				conn.PacketSize = uint16(core.Atoi(s))

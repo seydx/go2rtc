@@ -51,7 +51,11 @@ func (c *Conn) Accept() error {
 
 		c.Fire(req)
 
-		if valid, empty := c.auth.Validate(req); !valid {
+		valid, empty := c.auth.Validate(req)
+		if !valid && !empty && c.Authorize != nil {
+			valid = c.Authorize(req)
+		}
+		if !valid {
 			res := &tcp.Response{
 				Status:  "401 Unauthorized",
 				Header:  map[string][]string{"Www-Authenticate": {`Basic realm="go2rtc"`}},

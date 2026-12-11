@@ -2,6 +2,7 @@ package rtsp
 
 import (
 	"bufio"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -320,4 +321,142 @@ func TestServerConfigOfSavedConfig(t *testing.T) {
 	// a config that is no YAML for the module changes nothing
 	reloadServerConfig([]byte("rtsp:\n  username: [cam]\n"))
 	require.Same(t, conf, serverConfig.Load())
+}
+
+type authorizerCall struct{ user, pass, stream string }
+
+// serveRTSPWithLogin runs the server with the login cam:secret, as for a client
+// from the network, and an authorizer that allows the login tok:good
+func serveRTSPWithLogin(t *testing.T, allow func(stream string) bool) (string, chan authorizerCall) {
+	calls := make(chan authorizerCall, 10)
+	SetAuthorizer(func(user, pass, stream string) string {
+		calls <- authorizerCall{user, pass, stream}
+		if user != "tok" || pass != "good" || (stream != "" && !allow(stream)) {
+			return ""
+		}
+		return "rtsp:tok"
+	})
+	t.Cleanup(func() { authorizer.Store(nil) })
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			c := rtsp.NewServer(conn)
+			c.Auth("cam", "secret")
+			c.Authorize = authorizeFunc(c)
+			go tcpHandler(c)
+		}
+	}()
+	return ln.Addr().String(), calls
+}
+
+type rtspClient struct {
+	t      *testing.T
+	conn   net.Conn
+	reader *bufio.Reader
+	addr   string
+	cseq   int
+}
+
+func dialRTSP(t *testing.T, addr string) *rtspClient {
+	conn, err := net.Dial("tcp", addr)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	require.NoError(t, conn.SetDeadline(time.Now().Add(5*time.Second)))
+	return &rtspClient{t: t, conn: conn, reader: bufio.NewReader(conn), addr: addr}
+}
+
+func (c *rtspClient) send(method, path, login, extra string) int {
+	c.cseq++
+	auth := ""
+	if login != "" {
+		auth = "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte(login)) + "\r\n"
+	}
+	_, err := fmt.Fprintf(c.conn, "%s rtsp://%s/%s RTSP/1.0\r\nCSeq: %d\r\n%s%s\r\n", method, c.addr, path, c.cseq, auth, extra)
+	require.NoError(c.t, err)
+	res, err := tcp.ReadResponse(c.reader)
+	require.NoError(c.t, err)
+	return res.StatusCode
+}
+
+func (c *rtspClient) closedByServer() bool {
+	_, err := c.reader.ReadByte()
+	return err != nil
+}
+
+func consumerTags(t *testing.T, name string) []string {
+	b, err := streams.Get(name).MarshalJSON()
+	require.NoError(t, err)
+	var info struct {
+		Consumers []struct {
+			Tag string `json:"tag"`
+		} `json:"consumers"`
+	}
+	require.NoError(t, json.Unmarshal(b, &info))
+	tags := make([]string, 0, len(info.Consumers))
+	for _, consumer := range info.Consumers {
+		tags = append(tags, consumer.Tag)
+	}
+	return tags
+}
+
+func TestConfiguredLoginNeedsNoAuthorizer(t *testing.T) {
+	newStubStream(t, "global")
+	addr, calls := serveRTSPWithLogin(t, func(string) bool { return false })
+
+	client := dialRTSP(t, addr)
+	require.Equal(t, 401, client.send("DESCRIBE", "global?video&tag=mine", "", ""))
+	require.Equal(t, 200, client.send("DESCRIBE", "global?video&tag=mine", "cam:secret", ""))
+	require.Equal(t, []string{"mine"}, consumerTags(t, "global"))
+	require.Empty(t, calls)
+}
+
+func TestAuthorizedLoginReadsTheStreamItWasAllowed(t *testing.T) {
+	newStubStream(t, "allowed")
+	addr, calls := serveRTSPWithLogin(t, func(stream string) bool { return stream == "allowed" })
+
+	client := dialRTSP(t, addr)
+	require.Equal(t, 200, client.send("OPTIONS", "allowed", "tok:good", ""))
+	require.Equal(t, authorizerCall{"tok", "good", ""}, <-calls)
+
+	// the client cannot pick the tag, the server ends readers by it
+	require.Equal(t, 200, client.send("DESCRIBE", "allowed?video&tag=mine", "tok:good", ""))
+	require.Equal(t, authorizerCall{"tok", "good", "allowed"}, <-calls)
+	require.Equal(t, []string{"rtsp:tok"}, consumerTags(t, "allowed"))
+
+	require.Equal(t, 200, client.send("SETUP", "allowed/trackID=0", "tok:good", "Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n"))
+	require.Equal(t, 200, client.send("DESCRIBE", "allowed?video", "tok:good", ""))
+	require.Empty(t, calls)
+
+	require.Equal(t, 401, client.send("OPTIONS", "allowed", "cam:secret2", ""))
+	require.True(t, client.closedByServer())
+}
+
+func TestAuthorizerRefusals(t *testing.T) {
+	newStubStream(t, "private")
+	addr, _ := serveRTSPWithLogin(t, func(string) bool { return false })
+
+	cases := []struct{ name, method, login string }{
+		{"stream refused", "DESCRIBE", "tok:good"},
+		{"wrong password", "OPTIONS", "tok:bad"},
+		{"publishing", "ANNOUNCE", "tok:good"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			client := dialRTSP(t, addr)
+			require.Equal(t, 401, client.send(tc.method, "private", tc.login, ""))
+			require.True(t, client.closedByServer())
+		})
+	}
+	require.Empty(t, consumerTags(t, "private"))
+
+	authorizer.Store(nil)
+	client := dialRTSP(t, addr)
+	require.Equal(t, 401, client.send("OPTIONS", "private", "tok:good", ""))
 }
