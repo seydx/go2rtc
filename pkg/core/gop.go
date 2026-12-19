@@ -12,11 +12,15 @@ import (
 const RTPPacketVersionAVC = 0
 
 const (
-	// gopReplayInterval is the pause between two replayed frames.
+	// gopReplayInterval is the longest pause after a replayed frame.
 	gopReplayInterval = 10 * time.Millisecond
-	// gopReplayMinInterval bounds how fast a long GOP is replayed so a client
+	// gopReplayMinInterval bounds how fast a GOP is replayed so a client
 	// decoder is not asked for more than ~250 fps.
 	gopReplayMinInterval = 4 * time.Millisecond
+	// gopReplayByteRate paces a replayed frame by its size: 40 Mbit/s lets
+	// the small frames after a keyframe follow at gopReplayMinInterval while
+	// a heavy frame waits as long as before.
+	gopReplayByteRate = 40_000_000 / 8
 	// gopReplayBudget is the wall-clock time a whole replay should stay within.
 	gopReplayBudget = time.Second
 	// videoClockRate is the RTP clock of every video codec.
@@ -195,28 +199,42 @@ func (b *gopBuffer) packets() []*Packet {
 	return out
 }
 
-func replayInterval(frames int) time.Duration {
-	interval := gopReplayInterval
-	if d := gopReplayBudget / time.Duration(frames); d < interval {
-		interval = max(d, gopReplayMinInterval)
+func replayGaps(frames []*Packet) []time.Duration {
+	if len(frames) < 2 {
+		return nil
 	}
-	return interval
+
+	gaps := make([]time.Duration, len(frames)-1)
+	var total time.Duration
+	for i := range gaps {
+		gap := time.Duration(len(frames[i].Payload)) * time.Second / gopReplayByteRate
+		gaps[i] = min(max(gap, gopReplayMinInterval), gopReplayInterval)
+		total += gaps[i]
+	}
+
+	if total > gopReplayBudget {
+		for i, gap := range gaps {
+			gaps[i] = max(gap*gopReplayBudget/total, gopReplayMinInterval)
+		}
+	}
+	return gaps
 }
 
 // replayLength is the span the replayed frames take on the timeline: the
 // live picture follows that far behind the moment the consumer attached.
-func replayLength(frames int) time.Duration {
-	if frames < 2 {
-		return 0
+func replayLength(frames []*Packet) (length time.Duration) {
+	for _, gap := range replayGaps(frames) {
+		length += gap
 	}
-	return time.Duration(frames-1) * replayInterval(frames)
+	return
 }
 
 // replayGOP writes a cache snapshot to write, stopping early once closed
 // reports true.
 //
-// Frames are paced (gopReplayInterval apart, faster for long GOPs but never
-// below gopReplayMinInterval) so the burst doesn't overrun UDP transports.
+// Each frame is followed after the time it takes at gopReplayByteRate, at
+// least gopReplayMinInterval and at most gopReplayInterval, shorter for a GOP
+// past its budget, so the burst doesn't overrun UDP transports.
 // Their timestamps are rewritten to that same pacing, ending at the original
 // timestamp of the last cached frame: the client fast-forwards through the
 // GOP while its media clock advances at wall-clock speed and the live stream
@@ -224,15 +242,18 @@ func replayLength(frames int) time.Duration {
 // timeline per track moves it by Sender.Replay.
 // Pending fragments keep their timestamp, the rest of that frame arrives live.
 func replayGOP(frames, pending []*Packet, write HandlerFunc, closed func() bool) {
-	n := len(frames)
-	if n == 0 {
+	if len(frames) == 0 {
 		return
 	}
 
-	interval := replayInterval(n)
-	step := uint32(interval * videoClockRate / time.Second)
+	gaps := replayGaps(frames)
+	steps := make([]uint32, len(gaps))
+	ts := frames[len(frames)-1].Timestamp
+	for i, gap := range gaps {
+		steps[i] = uint32(gap * videoClockRate / time.Second)
+		ts -= steps[i]
+	}
 
-	ts := frames[n-1].Timestamp - uint32(n-1)*step
 	for i, frame := range frames {
 		if closed() {
 			return
@@ -240,9 +261,9 @@ func replayGOP(frames, pending []*Packet, write HandlerFunc, closed func() bool)
 		clone := *frame
 		clone.Timestamp = ts
 		write(&clone)
-		ts += step
-		if i < n-1 {
-			time.Sleep(interval)
+		if i < len(gaps) {
+			ts += steps[i]
+			time.Sleep(gaps[i])
 		}
 	}
 

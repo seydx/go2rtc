@@ -196,7 +196,7 @@ func TestReplayGOP(t *testing.T) {
 	require.Equal(t, []string{"K", "P1", "P2", "P3"}, payloads(out))
 	// frames are re-timed to the replay pacing, ending at the last frame's
 	// original timestamp; pending fragments keep theirs
-	step := uint32(gopReplayInterval * videoClockRate / time.Second)
+	step := uint32(gopReplayMinInterval * videoClockRate / time.Second)
 	require.Equal(t, uint32(10800-2*step), out[0].Timestamp)
 	require.Equal(t, uint32(10800-step), out[1].Timestamp)
 	require.Equal(t, uint32(10800), out[2].Timestamp)
@@ -204,6 +204,32 @@ func TestReplayGOP(t *testing.T) {
 	// cached packets are never handed out directly
 	require.NotSame(t, frames[0], out[0])
 	require.NotSame(t, pending[0], out[3])
+}
+
+func TestReplayGaps(t *testing.T) {
+	frame := func(size int) *Packet {
+		return &Packet{Payload: make([]byte, size)}
+	}
+
+	// a frame waits its time at gopReplayByteRate, within the two bounds
+	gaps := replayGaps([]*Packet{frame(250_000), frame(5_000), frame(30_000), frame(60_000), frame(5_000)})
+	require.Equal(t, []time.Duration{
+		gopReplayInterval,
+		gopReplayMinInterval,
+		6 * time.Millisecond,
+		gopReplayInterval,
+	}, gaps)
+	require.Equal(t, 30*time.Millisecond, replayLength([]*Packet{frame(250_000), frame(5_000), frame(30_000), frame(60_000), frame(5_000)}))
+
+	require.Nil(t, replayGaps([]*Packet{frame(250_000)}))
+	require.Zero(t, replayLength(nil))
+
+	// heavy frames past the budget are squeezed toward it
+	heavy := make([]*Packet, 201)
+	for i := range heavy {
+		heavy[i] = frame(100_000)
+	}
+	require.Equal(t, gopReplayBudget, replayLength(heavy))
 }
 
 func TestReplayGOPStopsWhenClosed(t *testing.T) {

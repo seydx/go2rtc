@@ -270,7 +270,7 @@ func TestSenderReportJumpSteadyState(t *testing.T) {
 	})
 
 	t.Run("gop replay", func(t *testing.T) {
-		// replayGOP squeezes the cached frames into 10ms steps; the live
+		// replayGOP squeezes the cached frames into steps of at most 10ms; the live
 		// packets queued meanwhile follow up to a replay duration ahead
 		// (worst case here: one step, and the replay overshot its budget)
 		var pkts []pkt

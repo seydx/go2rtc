@@ -311,7 +311,7 @@ func (s *Sender) Start() {
 	}
 
 	s.mu.Lock()
-	s.replay = replayLength(len(frames))
+	s.replay = replayLength(frames)
 	s.mu.Unlock()
 
 	go func() {
