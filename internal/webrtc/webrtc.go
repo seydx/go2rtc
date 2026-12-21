@@ -216,6 +216,7 @@ func asyncHandler(tr *ws.Transport, msg *ws.Message) (err error) {
 	conn.Protocol = "ws"
 	conn.UserAgent = tr.Request.UserAgent()
 	conn.Tag = query.Get("tag")
+	conn.Owner = query.Get("owner")
 	// tagged viewers come from share links: one peer per websocket, so the relay's socket count is the viewer count
 	tied := conn.Tag != ""
 

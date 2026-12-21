@@ -396,6 +396,23 @@ func TestTaggedViewerGoesWithItsWebsocket(t *testing.T) {
 	require.Eventually(t, func() bool { return consumerCount(t, stream) == 0 }, 3*time.Second, 50*time.Millisecond)
 }
 
+// camera.ui ends a viewer whose session or camera access ended. An owner makes
+// the peer killable without tying it to its websocket like a tag does.
+func TestOwnedViewerOutlivesItsWebsocketUntilKilled(t *testing.T) {
+	useLoopbackAPI(t, time.Minute)
+	const name = "webrtc_owned_ws_close"
+	stream := newStubStream(t, name)
+
+	tr, answers, candidates := signalingTransport("/api/ws?src=" + name + "&owner=relay_x")
+	connectOverWebsocket(t, tr, answers, candidates, 1)
+
+	tr.Close()
+	require.Never(t, func() bool { return consumerCount(t, stream) == 0 }, 500*time.Millisecond, 50*time.Millisecond)
+
+	require.Equal(t, 1, streams.KillConsumersByOwner("relay_x"))
+	require.Equal(t, 0, consumerCount(t, stream))
+}
+
 var wsRoutes sync.Once
 
 // wsServer serves api/ws the way go2rtc does, with the webrtc handlers.

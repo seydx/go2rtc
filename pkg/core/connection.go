@@ -43,6 +43,7 @@ type Connection struct {
 	SDP        string `json:"sdp,omitempty"`
 	UserAgent  string `json:"user_agent,omitempty"`
 	Tag        string `json:"tag,omitempty"` // optional caller-supplied label (?tag=) to address this consumer
+	Owner      string `json:"-"`             // optional caller-supplied handle (?owner=) to kill this consumer, unlike a tag it stays loose from its signaling
 
 	Medias []*Media `json:"medias,omitempty"`
 
@@ -152,6 +153,10 @@ func (c *Connection) GetID() uint32 {
 
 func (c *Connection) GetTag() string {
 	return c.Tag
+}
+
+func (c *Connection) GetOwner() string {
+	return c.Owner
 }
 
 // GetConnection exposes the connection info of whatever embeds it.

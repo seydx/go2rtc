@@ -170,10 +170,20 @@ func apiConsumer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if owner := query.Get("owner"); owner != "" {
+		n := KillConsumersByOwner(owner)
+		if n == 0 {
+			http.Error(w, "no consumer with that owner", http.StatusNotFound)
+			return
+		}
+		api.ResponseJSON(w, map[string]any{"killed": n, "owner": owner})
+		return
+	}
+
 	// kill by unique connection ID
 	id := uint32(core.Atoi(query.Get("id")))
 	if id == 0 {
-		http.Error(w, "missing or invalid id/tag", http.StatusBadRequest)
+		http.Error(w, "missing or invalid id/tag/owner", http.StatusBadRequest)
 		return
 	}
 

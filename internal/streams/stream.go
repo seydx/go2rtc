@@ -232,11 +232,28 @@ func (s *Stream) RemoveConsumersByTag(tag string) int {
 	if tag == "" {
 		return 0
 	}
+	return s.removeConsumersWhere(func(cons core.Consumer) bool {
+		c, ok := cons.(interface{ GetTag() string })
+		return ok && c.GetTag() == tag
+	})
+}
 
+// RemoveConsumersByOwner evicts the consumers, like RemoveConsumerByID.
+func (s *Stream) RemoveConsumersByOwner(owner string) int {
+	if owner == "" {
+		return 0
+	}
+	return s.removeConsumersWhere(func(cons core.Consumer) bool {
+		c, ok := cons.(interface{ GetOwner() string })
+		return ok && c.GetOwner() == owner
+	})
+}
+
+func (s *Stream) removeConsumersWhere(match func(core.Consumer) bool) int {
 	s.mu.Lock()
 	var targets []core.Consumer
 	for _, cons := range s.consumers {
-		if c, ok := cons.(interface{ GetTag() string }); ok && c.GetTag() == tag {
+		if match(cons) {
 			targets = append(targets, cons)
 		}
 	}

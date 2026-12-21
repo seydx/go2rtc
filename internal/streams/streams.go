@@ -288,3 +288,14 @@ func KillConsumersByTag(tag string) int {
 	}
 	return n
 }
+
+func KillConsumersByOwner(owner string) int {
+	if owner == "" {
+		return 0
+	}
+	n := 0
+	for _, s := range GetAll() {
+		n += s.RemoveConsumersByOwner(owner)
+	}
+	return n
+}

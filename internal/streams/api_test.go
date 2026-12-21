@@ -78,17 +78,21 @@ func TestDeleteConsumerEndsItsConnection(t *testing.T) {
 	stream, err := New("api_delete_consumer", cam.URL())
 	require.NoError(t, err)
 
-	for _, by := range []string{"tag", "id"} {
+	for _, by := range []string{"tag", "owner", "id"} {
 		t.Run(by, func(t *testing.T) {
 			var disconnected atomic.Bool
 			cons := queryProbe(t, "video")
 			cons.Tag = "share_api_delete"
+			cons.Owner = "relay_api_delete"
 			stream.OnEvict(cons, func() { disconnected.Store(true) })
 			require.NoError(t, stream.AddConsumer(cons))
 			t.Cleanup(func() { stream.RemoveConsumer(cons) })
 
 			query := "tag=" + cons.Tag
-			if by == "id" {
+			switch by {
+			case "owner":
+				query = "owner=" + cons.Owner
+			case "id":
 				query = "id=" + strconv.FormatUint(uint64(cons.ID), 10)
 			}
 			w := httptest.NewRecorder()
