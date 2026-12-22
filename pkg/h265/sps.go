@@ -74,6 +74,10 @@ func (s *SPS) Height() uint16 {
 }
 
 func DecodeSPS(nalu []byte) *SPS {
+	if len(nalu) < 2 {
+		return nil
+	}
+
 	rbsp := bytes.ReplaceAll(nalu[2:], []byte{0, 0, 3}, []byte{0, 0})
 
 	r := bits.NewReader(rbsp)

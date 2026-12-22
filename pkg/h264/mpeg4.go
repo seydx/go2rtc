@@ -58,8 +58,12 @@ func DecodeConfig(conf []byte) (profile []byte, sps []byte, pps []byte) {
 }
 
 func EncodeConfig(sps, pps []byte) []byte {
-	spsSize := uint16(len(sps))
-	ppsSize := uint16(len(pps))
+	spsSize := len(sps)
+	ppsSize := len(pps)
+
+	if spsSize < 4 || spsSize > 0xFFFF || ppsSize > 0xFFFF {
+		return nil
+	}
 
 	buf := make([]byte, 5+3+spsSize+3+ppsSize)
 	buf[0] = 1
@@ -69,13 +73,13 @@ func EncodeConfig(sps, pps []byte) []byte {
 	b := buf[5:]
 	_ = b[3]
 	b[0] = 1 | 0xE0 // ? sps count
-	binary.BigEndian.PutUint16(b[1:], spsSize)
+	binary.BigEndian.PutUint16(b[1:], uint16(spsSize))
 	copy(b[3:], sps)
 
 	b = buf[5+3+spsSize:]
 	_ = b[3]
 	b[0] = 1 // pps count
-	binary.BigEndian.PutUint16(b[1:], ppsSize)
+	binary.BigEndian.PutUint16(b[1:], uint16(ppsSize))
 	copy(b[3:], pps)
 
 	return buf

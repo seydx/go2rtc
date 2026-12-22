@@ -146,6 +146,9 @@ func DecodeSPS(sps []byte) *SPS {
 		s.offset_for_top_to_bottom_field = r.ReadSEGolomb()
 
 		s.num_ref_frames_in_pic_order_cnt_cycle = r.ReadUEGolomb()
+		if s.num_ref_frames_in_pic_order_cnt_cycle > 255 {
+			return nil // above the limit of 7.4.2.1.1
+		}
 		for i := uint32(0); i < s.num_ref_frames_in_pic_order_cnt_cycle; i++ {
 			_ = r.ReadSEGolomb() // offset_for_ref_frame[i]
 		}
@@ -319,6 +322,9 @@ func FixPixFmt(sps []byte) {
 		_ = r.ReadSEGolomb()
 
 		n := r.ReadUEGolomb()
+		if n > 255 {
+			return
+		}
 		for i := uint32(0); i < n; i++ {
 			_ = r.ReadSEGolomb()
 		}

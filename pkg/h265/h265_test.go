@@ -116,3 +116,8 @@ func TestSPSConformanceWindowChromaFormat(t *testing.T) {
 	require.Equal(t, uint16(640), sps.Width())
 	require.Equal(t, uint16(368), sps.Height())
 }
+
+func TestDecodeSPSTooShort(t *testing.T) {
+	require.Nil(t, DecodeSPS(nil))
+	require.Nil(t, DecodeSPS([]byte{0x42}))
+}
