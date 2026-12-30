@@ -2,12 +2,15 @@ package hls
 
 import (
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"net/url"
 	"strings"
 	"testing"
 
+	"github.com/AlexxIT/go2rtc/pkg/tcp"
 	"github.com/stretchr/testify/require"
 )
 
@@ -35,11 +38,34 @@ func TestReaderCRLFPlaylist(t *testing.T) {
 	u, err := url.Parse(srv.URL + "/temp.m3u8")
 	require.NoError(t, err)
 
-	rd, err := NewReader(u, io.NopCloser(strings.NewReader("#EXTM3U\r\n")))
+	rd, err := NewReader(t.Context(), u, io.NopCloser(strings.NewReader("#EXTM3U\r\n")))
 	require.NoError(t, err)
 
 	b := make([]byte, 64)
 	n, err := rd.Read(b)
 	require.NoError(t, err)
 	require.Equal(t, "segment1", string(b[:n]))
+}
+
+// the playlist of another device names a stream of this machine
+func TestReaderStaysAway(t *testing.T) {
+	home := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "hidden") }))
+	defer home.Close()
+
+	ctx := tcp.StayAway(t.Context())
+	trace := httptrace.ContextClientTrace(ctx)
+	device, other := net.Pipe()
+	defer device.Close()
+	defer other.Close()
+	trace.GotConn(httptrace.GotConnInfo{Conn: device})
+
+	u, err := url.Parse("http://192.0.2.10/live.m3u8")
+	require.NoError(t, err)
+
+	playlist := "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\n" + home.URL + "/api/stream.m3u8?src=hidden\n"
+	rd, err := NewReader(ctx, u, io.NopCloser(strings.NewReader(playlist)))
+	require.NoError(t, err)
+
+	_, err = rd.Read(make([]byte, 64))
+	require.ErrorIs(t, err, tcp.ErrLeadsHome)
 }

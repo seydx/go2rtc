@@ -62,6 +62,13 @@ func (c *Conn) Dial() (err error) {
 		return
 	}
 
+	if c.firstAddr == nil {
+		c.firstAddr = conn.RemoteAddr()
+	} else if tcp.LeadsHome(c.firstAddr, conn.RemoteAddr()) {
+		_ = conn.Close()
+		return tcp.ErrLeadsHome
+	}
+
 	// remove UserInfo from URL
 	c.auth = tcp.NewAuth(c.URL.User)
 	c.URL.User = nil

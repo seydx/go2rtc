@@ -62,6 +62,7 @@ func (c *Conn) keyframeSession() error {
 	h := NewClient(uri)
 	h.UserAgent = c.UserAgent
 	h.Timeout = c.Timeout
+	h.firstAddr = c.firstAddr
 
 	if err := h.Dial(); err != nil {
 		return err

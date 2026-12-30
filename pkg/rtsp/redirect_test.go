@@ -415,3 +415,22 @@ func TestRTSPRedirectDropsCredentials(t *testing.T) {
 	require.NoError(t, <-a)
 	require.NoError(t, <-b)
 }
+
+// Another device may not send us on to this machine, the server here trusts
+// its own callers. The address of the first dial counts for the reconnects too.
+func TestRedirectToThisMachine(t *testing.T) {
+	home := newFakeServer(t, func(_ int32, _ *tcp.Request) string { return resOK })
+	camera := newFakeServer(t, func(_ int32, _ *tcp.Request) string {
+		return "RTSP/1.0 302 Found\r\nLocation: " + home.url("/hidden")
+	})
+
+	client := NewClient(camera.url("/stream"))
+	require.NoError(t, client.Dial())
+	client.firstAddr = &net.TCPAddr{IP: net.IPv4(192, 0, 2, 10), Port: 554}
+	require.ErrorIs(t, client.Options(), tcp.ErrLeadsHome)
+	require.ErrorIs(t, client.Dial(), tcp.ErrLeadsHome)
+
+	local := NewClient(camera.url("/stream"))
+	require.NoError(t, local.Dial())
+	require.NoError(t, local.Options(), "a source on this machine may stay here")
+}

@@ -2,6 +2,8 @@ package hls
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -9,6 +11,7 @@ import (
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/AlexxIT/go2rtc/pkg/tcp"
 )
 
 type reader struct {
@@ -22,7 +25,7 @@ type reader struct {
 	buf []byte
 }
 
-func NewReader(u *url.URL, body io.ReadCloser) (io.Reader, error) {
+func NewReader(ctx context.Context, u *url.URL, body io.ReadCloser) (io.Reader, error) {
 	b, err := io.ReadAll(body)
 	if err != nil {
 		return nil, err
@@ -43,7 +46,7 @@ func NewReader(u *url.URL, body io.ReadCloser) (io.Reader, error) {
 		rawURL = u.String()
 	}
 
-	req, err := http.NewRequest("GET", rawURL, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", rawURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -95,15 +98,12 @@ func (r *reader) getSegment() ([]byte, error) {
 			}
 
 			// 1. Load playlist
-			res, err := r.client.Do(r.request)
+			playlist, err := r.get(r.request)
 			if err != nil {
 				return nil, err
 			}
 
-			r.playlist, err = io.ReadAll(res.Body)
-			if err != nil {
-				return nil, err
-			}
+			r.playlist = playlist
 
 			r.lastTime = time.Now()
 
@@ -131,18 +131,40 @@ func (r *reader) getSegment() ([]byte, error) {
 			}
 
 			ref = r.request.URL.ResolveReference(ref)
-			res, err := r.client.Get(ref.String())
+			req, err := http.NewRequestWithContext(r.request.Context(), "GET", ref.String(), nil)
+			if err != nil {
+				return nil, err
+			}
+
+			b, err := r.get(req)
 			if err != nil {
 				return nil, err
 			}
 
 			r.lastSegment = segment
 
-			return io.ReadAll(res.Body)
+			return b, nil
 		}
 	}
 
 	return nil, io.EOF
+}
+
+func (r *reader) get(req *http.Request) ([]byte, error) {
+	b, err := r.fetch(req)
+	if errors.Is(context.Cause(req.Context()), tcp.ErrLeadsHome) {
+		return nil, tcp.ErrLeadsHome
+	}
+	return b, err
+}
+
+func (r *reader) fetch(req *http.Request) ([]byte, error) {
+	res, err := r.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	return io.ReadAll(res.Body)
 }
 
 func getSegment(src []byte) []byte {

@@ -83,7 +83,7 @@ func do(req *http.Request) (core.Producer, error) {
 
 	switch {
 	case ct == "application/vnd.apple.mpegurl" || ext == "m3u8":
-		return hls.OpenURL(req.URL, res.Body)
+		return hls.OpenURL(res.Request.Context(), req.URL, res.Body)
 	case ct == "image/jpeg":
 		return image.Open(res)
 	case ct == "multipart/x-mixed-replace":

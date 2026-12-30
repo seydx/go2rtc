@@ -55,6 +55,7 @@ type Conn struct {
 	auth        *tcp.Auth
 	backchannel atomic.Pointer[Conn] // separate session for backchannel, added while playing
 	conn        net.Conn
+	firstAddr   net.Addr // where the first Dial went, a redirect may lead elsewhere
 	keepalive   int
 	mode        core.Mode
 	playOK      atomic.Bool // set by the reading side, read by the sender goroutines

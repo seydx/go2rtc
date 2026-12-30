@@ -22,6 +22,7 @@ func (c *Conn) addBackchannel(media *core.Media, codec *core.Codec, track *core.
 	bc.HandshakeTimeout = c.HandshakeTimeout
 	bc.Transport = c.Transport
 	bc.UserAgent = c.UserAgent
+	bc.firstAddr = c.firstAddr
 
 	if err = bc.Dial(); err != nil {
 		return

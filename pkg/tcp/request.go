@@ -26,10 +26,11 @@ func Do(req *http.Request) (*http.Response, error) {
 		}
 	}
 
+	ctx := StayAway(req.Context())
 	if secure != nil {
-		ctx := context.WithValue(req.Context(), secureKey, secure)
-		req = req.WithContext(ctx)
+		ctx = context.WithValue(ctx, secureKey, secure)
 	}
+	req = req.WithContext(ctx)
 
 	if client == nil {
 		transport := http.DefaultTransport.(*http.Transport).Clone()
@@ -78,7 +79,7 @@ func Do(req *http.Request) (*http.Response, error) {
 		req.URL.User = nil
 	}
 
-	res, err := client.Do(req)
+	res, err := do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -125,12 +126,23 @@ func Do(req *http.Request) (*http.Response, error) {
 
 		req.Header.Set("Authorization", header)
 
-		if res, err = client.Do(req); err != nil {
+		if res, err = do(req); err != nil {
 			return nil, err
 		}
 	}
 
 	return res, nil
+}
+
+func do(req *http.Request) (*http.Response, error) {
+	res, err := client.Do(req)
+	if errors.Is(context.Cause(req.Context()), ErrLeadsHome) {
+		if err == nil {
+			Close(res)
+		}
+		return nil, ErrLeadsHome
+	}
+	return res, err
 }
 
 var client *http.Client
