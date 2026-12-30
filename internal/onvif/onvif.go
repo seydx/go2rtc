@@ -174,6 +174,11 @@ func streamOnvif(rawURL string) (core.Producer, error) {
 		return nil, err
 	}
 
+	// the device answers with any text, other schemes run commands or read files
+	if !isDeviceURI(uri) {
+		return nil, errors.New("onvif: wrong stream uri")
+	}
+
 	// Forward query params from the onvif:// URL to the resolved RTSP URL,
 	// except onvif-specific keys (subtype/snapshot/timeout) that are only used
 	// for SOAP discovery. This lets users pass things like `transport=udp` to
@@ -204,6 +209,11 @@ func streamOnvif(rawURL string) (core.Producer, error) {
 	}
 
 	return streams.GetProducer(uri)
+}
+
+func isDeviceURI(uri string) bool {
+	u, err := url.Parse(uri)
+	return err == nil && u.Host != "" && slices.Contains([]string{"rtsp", "rtsps", "http", "https"}, u.Scheme)
 }
 
 func (d device) service(w http.ResponseWriter, r *http.Request) {

@@ -417,3 +417,21 @@ func TestListenerOfSavedConfig(t *testing.T) {
 	_, err = net.Dial("tcp", second)
 	require.Error(t, err)
 }
+
+// the stream uri is whatever the device answers
+func TestStreamOnvifTakesOnlyDeviceURIs(t *testing.T) {
+	for _, uri := range []string{"rtsp://192.0.2.10/live", "rtsps://192.0.2.10/live", "http://192.0.2.10/live.jpg", "https://192.0.2.10/live.jpg"} {
+		require.True(t, isDeviceURI(uri), uri)
+	}
+	for _, uri := range []string{"ffmpeg:rtsp://192.0.2.10/live", "ffmpeg://192.0.2.10/live", "exec:ls", "echo:x", "file:///etc/passwd", "rtsp:/live", "/live", ""} {
+		require.False(t, isDeviceURI(uri), uri)
+	}
+
+	camera := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `<Profiles token="a"/><Uri>ffmpeg:rtsp://192.0.2.10/live</Uri>`)
+	}))
+	defer camera.Close()
+
+	_, err := streamOnvif("onvif://" + strings.TrimPrefix(camera.URL, "http://") + "#raw=-y")
+	require.EqualError(t, err, "onvif: wrong stream uri")
+}
