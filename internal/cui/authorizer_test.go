@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/AlexxIT/go2rtc/internal/api/ws"
+	"github.com/AlexxIT/go2rtc/internal/rtsp"
 	"github.com/stretchr/testify/require"
 )
 
@@ -32,14 +33,15 @@ func useAuthorizerKey(t *testing.T, key string) {
 	})
 }
 
-func answer(t *testing.T, tr *ws.Transport, request *ws.Message, tag string) {
+func answer(t *testing.T, tr *ws.Transport, request *ws.Message, value map[string]any) {
 	b, err := json.Marshal(request.Value)
 	require.NoError(t, err)
 	var asked struct {
 		ID uint64 `json:"id"`
 	}
 	require.NoError(t, json.Unmarshal(b, &asked))
-	require.NoError(t, answerAuthorize(tr, &ws.Message{Type: "cui/authorized", Value: map[string]any{"id": asked.ID, "tag": tag}}))
+	value["id"] = asked.ID
+	require.NoError(t, answerAuthorize(tr, &ws.Message{Type: "cui/authorized", Value: value}))
 }
 
 func TestOnlyTheKeyMakesTheAuthorizer(t *testing.T) {
@@ -49,7 +51,7 @@ func TestOnlyTheKeyMakesTheAuthorizer(t *testing.T) {
 
 	useAuthorizerKey(t, "key")
 	require.ErrorIs(t, serveAuthorizer(tr, &ws.Message{Value: "other"}), errWrongKey)
-	require.Empty(t, authorizeLogin("tok", "pass", "cam"))
+	require.Empty(t, authorizeLogin("tok", "pass", "cam").Tag)
 	require.NoError(t, serveAuthorizer(tr, &ws.Message{Value: "key"}))
 }
 
@@ -59,7 +61,7 @@ func TestAuthorizerAnswersTheLogin(t *testing.T) {
 	require.NoError(t, serveAuthorizer(tr, &ws.Message{Value: "key"}))
 	other, _ := recordingTransport()
 
-	result := make(chan string, 1)
+	result := make(chan rtsp.Reader, 1)
 	go func() { result <- authorizeLogin("tok", "pass", "cam") }()
 
 	request := <-written
@@ -67,9 +69,13 @@ func TestAuthorizerAnswersTheLogin(t *testing.T) {
 	require.Equal(t, "tok", request.Value.(map[string]any)["user"])
 	require.Equal(t, "cam", request.Value.(map[string]any)["stream"])
 
-	answer(t, other, request, "rtsp:forged")
-	answer(t, tr, request, "rtsp:tok")
-	require.Equal(t, "rtsp:tok", <-result)
+	answer(t, other, request, map[string]any{"tag": "rtsp:forged"})
+	answer(t, tr, request, map[string]any{"tag": "rtsp:tok"})
+	require.Equal(t, rtsp.Reader{Tag: "rtsp:tok"}, <-result)
+
+	go func() { result <- authorizeLogin("tok", "pass", "cam") }()
+	answer(t, tr, <-written, map[string]any{"tag": "rtsp:tok", "listen_only": true})
+	require.Equal(t, rtsp.Reader{Tag: "rtsp:tok", ListenOnly: true}, <-result)
 
 	// no answer refuses the login
 	require.Empty(t, authorizeLogin("tok", "pass", "cam"))

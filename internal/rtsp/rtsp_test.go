@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -329,12 +330,12 @@ type authorizerCall struct{ user, pass, stream string }
 // from the network, and an authorizer that allows the login tok:good
 func serveRTSPWithLogin(t *testing.T, allow func(stream string) bool) (string, chan authorizerCall) {
 	calls := make(chan authorizerCall, 10)
-	SetAuthorizer(func(user, pass, stream string) string {
+	SetAuthorizer(func(user, pass, stream string) Reader {
 		calls <- authorizerCall{user, pass, stream}
 		if user != "tok" || pass != "good" || (stream != "" && !allow(stream)) {
-			return ""
+			return Reader{}
 		}
-		return "rtsp:tok"
+		return Reader{Tag: "rtsp:tok", ListenOnly: stream == "listen"}
 	})
 	t.Cleanup(func() { authorizer.Store(nil) })
 
@@ -406,6 +407,22 @@ func consumerTags(t *testing.T, name string) []string {
 	return tags
 }
 
+func consumersThatTalk(t *testing.T, name string) []bool {
+	b, err := streams.Get(name).MarshalJSON()
+	require.NoError(t, err)
+	var info struct {
+		Consumers []struct {
+			Medias []string `json:"medias"`
+		} `json:"consumers"`
+	}
+	require.NoError(t, json.Unmarshal(b, &info))
+	talk := make([]bool, 0, len(info.Consumers))
+	for _, consumer := range info.Consumers {
+		talk = append(talk, strings.Contains(strings.Join(consumer.Medias, "\n"), core.DirectionRecvonly))
+	}
+	return talk
+}
+
 func TestConfiguredLoginNeedsNoAuthorizer(t *testing.T) {
 	newStubStream(t, "global")
 	addr, calls := serveRTSPWithLogin(t, func(string) bool { return false })
@@ -436,6 +453,19 @@ func TestAuthorizedLoginReadsTheStreamItWasAllowed(t *testing.T) {
 
 	require.Equal(t, 401, client.send("OPTIONS", "allowed", "cam:secret2", ""))
 	require.True(t, client.closedByServer())
+}
+
+func TestListenOnlyLoginGetsNoBackchannel(t *testing.T) {
+	newStubStream(t, "listen")
+	newStubStream(t, "talk")
+	addr, _ := serveRTSPWithLogin(t, func(string) bool { return true })
+
+	require.Equal(t, 200, dialRTSP(t, addr).send("DESCRIBE", "listen?video&backchannel=pcma", "tok:good", ""))
+	require.Equal(t, 200, dialRTSP(t, addr).send("DESCRIBE", "talk?video&backchannel=pcma", "tok:good", ""))
+	require.Equal(t, 200, dialRTSP(t, addr).send("DESCRIBE", "listen?video&backchannel=pcma", "cam:secret", ""))
+
+	require.Equal(t, []bool{false, true}, consumersThatTalk(t, "listen"))
+	require.Equal(t, []bool{true}, consumersThatTalk(t, "talk"))
 }
 
 func TestAuthorizerRefusals(t *testing.T) {

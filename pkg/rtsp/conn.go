@@ -44,6 +44,8 @@ type Conn struct {
 
 	// Authorize decides a request whose login is not the one set by Auth
 	Authorize func(req *tcp.Request) bool
+	// ListenOnly: the login may not talk, a server gives it no backchannel
+	ListenOnly bool
 
 	// streamNamed: a DESCRIBE or ANNOUNCE set URL, it names the stream
 	streamNamed bool

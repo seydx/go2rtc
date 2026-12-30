@@ -262,7 +262,7 @@ func tcpHandler(conn *rtsp.Conn) {
 				}
 			}
 
-			if query.Has("backchannel") {
+			if query.Has("backchannel") && !conn.ListenOnly {
 				backchannel := query.Get("backchannel")
 				var codecs []*core.Codec
 

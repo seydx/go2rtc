@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/AlexxIT/go2rtc/internal/api/ws"
+	"github.com/AlexxIT/go2rtc/internal/rtsp"
 )
 
 var authorizeTimeout = 5 * time.Second
@@ -18,7 +19,7 @@ var authorizerKey string
 var (
 	authMu      sync.Mutex
 	authTr      *ws.Transport
-	authPending = map[uint64]chan string{}
+	authPending = map[uint64]chan rtsp.Reader{}
 	authSeq     atomic.Uint64
 )
 
@@ -45,9 +46,9 @@ func serveAuthorizer(tr *ws.Transport, msg *ws.Message) error {
 	return nil
 }
 
-func authorizeLogin(user, pass, stream string) string {
+func authorizeLogin(user, pass, stream string) rtsp.Reader {
 	id := authSeq.Add(1)
-	reply := make(chan string, 1)
+	reply := make(chan rtsp.Reader, 1)
 
 	authMu.Lock()
 	tr := authTr
@@ -57,7 +58,7 @@ func authorizeLogin(user, pass, stream string) string {
 	authMu.Unlock()
 
 	if tr == nil {
-		return ""
+		return rtsp.Reader{}
 	}
 
 	defer func() {
@@ -69,18 +70,19 @@ func authorizeLogin(user, pass, stream string) string {
 	tr.Write(&ws.Message{Type: "cui/authorize", Value: map[string]any{"id": id, "user": user, "pass": pass, "stream": stream}})
 
 	select {
-	case tag := <-reply:
-		return tag
+	case reader := <-reply:
+		return reader
 	case <-time.After(authorizeTimeout):
 		log.Warn().Str("stream", stream).Msg("[cui] no answer to an RTSP login")
-		return ""
+		return rtsp.Reader{}
 	}
 }
 
 func answerAuthorize(tr *ws.Transport, msg *ws.Message) error {
 	var answer struct {
-		ID  uint64 `json:"id"`
-		Tag string `json:"tag"`
+		ID         uint64 `json:"id"`
+		Tag        string `json:"tag"`
+		ListenOnly bool   `json:"listen_only"`
 	}
 	if err := msg.Unmarshal(&answer); err != nil {
 		return err
@@ -93,7 +95,7 @@ func answerAuthorize(tr *ws.Transport, msg *ws.Message) error {
 	}
 	if reply, ok := authPending[answer.ID]; ok {
 		select {
-		case reply <- answer.Tag:
+		case reply <- rtsp.Reader{Tag: answer.Tag, ListenOnly: answer.ListenOnly}:
 		default:
 		}
 	}

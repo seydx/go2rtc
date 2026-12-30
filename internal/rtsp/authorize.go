@@ -9,10 +9,15 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/tcp"
 )
 
+// Reader is what the authorizer allows a login. An empty Tag refuses it.
+type Reader struct {
+	Tag        string
+	ListenOnly bool
+}
+
 // Authorizer decides a login other than the configured one: for reading the
-// named stream, or with an empty stream for the login alone. It returns the
-// tag of the reader, empty refuses the login.
-type Authorizer func(user, pass, stream string) string
+// named stream, or with an empty stream for the login alone.
+type Authorizer func(user, pass, stream string) Reader
 
 var authorizer atomic.Pointer[Authorizer]
 
@@ -45,19 +50,19 @@ func authorizeFunc(conn *rtsp.Conn) func(req *tcp.Request) bool {
 			if name == "" {
 				return false
 			}
-			tag := askAuthorizer(header, name)
-			if tag == "" {
+			reader := askAuthorizer(header, name)
+			if reader.Tag == "" {
 				return false
 			}
 			login, reading = header, true
-			conn.Tag = tag
+			conn.Tag, conn.ListenOnly = reader.Tag, reader.ListenOnly
 			return true
 
 		default:
 			if login != "" {
 				return true
 			}
-			if askAuthorizer(header, "") == "" {
+			if askAuthorizer(header, "").Tag == "" {
 				return false
 			}
 			login = header
@@ -66,14 +71,14 @@ func authorizeFunc(conn *rtsp.Conn) func(req *tcp.Request) bool {
 	}
 }
 
-func askAuthorizer(header, stream string) string {
+func askAuthorizer(header, stream string) Reader {
 	fn := authorizer.Load()
 	if fn == nil {
-		return ""
+		return Reader{}
 	}
 	user, pass, ok := basicLogin(header)
 	if !ok {
-		return ""
+		return Reader{}
 	}
 	return (*fn)(user, pass, stream)
 }
